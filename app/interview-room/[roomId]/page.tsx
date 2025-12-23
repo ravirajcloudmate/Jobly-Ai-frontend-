@@ -35,11 +35,17 @@ export default function InterviewRoomPage() {
   const [promptTemplate, setPromptTemplate] = useState<any>(null);
   const [isMounted, setIsMounted] = useState(false);
   const roomKeyRef = useRef<string>('');
+  const disconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     setIsMounted(true);
     return () => {
       setIsMounted(false);
+      // Clear any pending timeouts on unmount
+      if (disconnectTimeoutRef.current) {
+        clearTimeout(disconnectTimeoutRef.current);
+        disconnectTimeoutRef.current = null;
+      }
     };
   }, []);
 
@@ -330,11 +336,16 @@ export default function InterviewRoomPage() {
         video={true}
         onDisconnected={(reason) => {
           console.log('🔌 Disconnected from room:', reason);
+          // Clear any existing timeout
+          if (disconnectTimeoutRef.current) {
+            clearTimeout(disconnectTimeoutRef.current);
+          }
           // Delay navigation to allow cleanup
-          setTimeout(() => {
+          disconnectTimeoutRef.current = setTimeout(() => {
             if (isMounted) {
               handleDisconnect();
             }
+            disconnectTimeoutRef.current = null;
           }, 100);
         }}
         className="h-full"
@@ -393,6 +404,7 @@ function MeetingLayout({ roomId, invitation, jobPosting, promptTemplate, onLeave
   const [transcript, setTranscript] = useState<Array<{speaker: string; text: string; timestamp: string}>>([]);
   const interviewStartTimeRef = useRef<Date | null>(null);
   const transcriptSavedRef = useRef<boolean>(false);
+  const cleanupTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   
   // Performance tracking state
   const [performanceData, setPerformanceData] = useState({
@@ -765,22 +777,42 @@ function MeetingLayout({ roomId, invitation, jobPosting, promptTemplate, onLeave
   // Save transcript and performance report when component unmounts or interview ends
   useEffect(() => {
     return () => {
-      // Use a flag to prevent multiple saves during cleanup
-      let isCleaningUp = false;
-      if (isCleaningUp) return;
-      isCleaningUp = true;
+      // Clear any existing cleanup timeout
+      if (cleanupTimeoutRef.current) {
+        clearTimeout(cleanupTimeoutRef.current);
+        cleanupTimeoutRef.current = null;
+      }
       
       try {
-        if (!transcriptSavedRef.current && transcript.length > 0) {
-          // Use setTimeout to ensure this doesn't block unmounting
+        // Schedule cleanup tasks asynchronously to avoid blocking unmount
+        // Use setTimeout with 0 delay to defer execution
+        const scheduleCleanup = (callback: () => void) => {
+          // Use setTimeout to defer execution after React finishes unmounting
           setTimeout(() => {
-            saveTranscript().catch(err => console.warn('Transcript save error during cleanup:', err));
+            try {
+              callback();
+            } catch (err) {
+              // Silently ignore errors during cleanup
+              console.debug('Cleanup task error:', err);
+            }
           }, 0);
+        };
+        
+        if (!transcriptSavedRef.current && transcript.length > 0) {
+          scheduleCleanup(() => {
+            // Double-check flag in case it was set during async delay
+            if (!transcriptSavedRef.current) {
+              saveTranscript().catch(err => console.warn('Transcript save error during cleanup:', err));
+            }
+          });
         }
         if (!performanceSavedRef.current && invitation?.id) {
-          setTimeout(() => {
-            savePerformanceReport().catch(err => console.warn('Performance report save error during cleanup:', err));
-          }, 0);
+          scheduleCleanup(() => {
+            // Double-check flag in case it was set during async delay
+            if (!performanceSavedRef.current) {
+              savePerformanceReport().catch(err => console.warn('Performance report save error during cleanup:', err));
+            }
+          });
         }
       } catch (error) {
         // Ignore errors during cleanup

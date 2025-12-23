@@ -51,11 +51,34 @@ function DynamicFavicon() {
 
     const DEFAULT_ICON = '/favicon.svg'
     const LOGO_STORAGE_KEY = 'branding_company_logo'
+    let isMounted = true
 
     const applyFavicon = (iconUrl?: string | null) => {
+      // Check if component is still mounted before DOM manipulation
+      if (!isMounted || !document.head) return
+
       // Remove all existing favicon links first to avoid conflicts
-      const existingLinks = document.querySelectorAll<HTMLLinkElement>('link[rel*="icon"]')
-      existingLinks.forEach(link => link.remove())
+      // Use try-catch to handle cases where nodes might already be removed
+      try {
+        const existingLinks = document.querySelectorAll<HTMLLinkElement>('link[rel*="icon"]')
+        existingLinks.forEach(link => {
+          try {
+            // Check if parentNode exists before removing
+            if (link.parentNode) {
+              link.remove()
+            }
+          } catch (e) {
+            // Ignore errors if node is already removed
+            console.debug('Favicon link already removed:', e)
+          }
+        })
+      } catch (e) {
+        // Ignore errors during cleanup
+        console.debug('Error removing favicon links:', e)
+      }
+
+      // Double-check mount status before adding new elements
+      if (!isMounted || !document.head) return
 
       const href = iconUrl && iconUrl.trim() !== '' ? iconUrl : DEFAULT_ICON
       
@@ -79,26 +102,37 @@ function DynamicFavicon() {
         finalHref = `${href}?_=${timestamp}`
       }
 
-      // Create main favicon link
-      const faviconLink = document.createElement('link')
-      faviconLink.rel = 'icon'
-      faviconLink.type = type
-      faviconLink.href = finalHref
-      if (sizes !== 'any') faviconLink.sizes = sizes
-      document.head.appendChild(faviconLink)
+      try {
+        // Create main favicon link
+        const faviconLink = document.createElement('link')
+        faviconLink.rel = 'icon'
+        faviconLink.type = type
+        faviconLink.href = finalHref
+        if (sizes !== 'any') faviconLink.sizes = sizes
+        if (document.head) {
+          document.head.appendChild(faviconLink)
+        }
 
-      // Create shortcut icon link
-      const shortcutLink = document.createElement('link')
-      shortcutLink.rel = 'shortcut icon'
-      shortcutLink.type = type
-      shortcutLink.href = finalHref
-      document.head.appendChild(shortcutLink)
+        // Create shortcut icon link
+        const shortcutLink = document.createElement('link')
+        shortcutLink.rel = 'shortcut icon'
+        shortcutLink.type = type
+        shortcutLink.href = finalHref
+        if (document.head) {
+          document.head.appendChild(shortcutLink)
+        }
 
-      // Create apple-touch-icon for better mobile support
-      const appleLink = document.createElement('link')
-      appleLink.rel = 'apple-touch-icon'
-      appleLink.href = finalHref
-      document.head.appendChild(appleLink)
+        // Create apple-touch-icon for better mobile support
+        const appleLink = document.createElement('link')
+        appleLink.rel = 'apple-touch-icon'
+        appleLink.href = finalHref
+        if (document.head) {
+          document.head.appendChild(appleLink)
+        }
+      } catch (e) {
+        // Ignore errors if DOM is not available
+        console.debug('Error adding favicon links:', e)
+      }
     }
 
     const getStoredLogo = () => {
@@ -113,12 +147,14 @@ function DynamicFavicon() {
     applyFavicon(getStoredLogo())
 
     const handleBrandingUpdate = (event: Event) => {
+      if (!isMounted) return
       const customEvent = event as CustomEvent<{ logoUrl?: string | null }>
       const logoUrl = customEvent.detail?.logoUrl ?? getStoredLogo()
       applyFavicon(logoUrl)
     }
 
     const handleStorage = (event: StorageEvent) => {
+      if (!isMounted) return
       if (event.key === LOGO_STORAGE_KEY) {
         applyFavicon(event.newValue)
       }
@@ -128,6 +164,7 @@ function DynamicFavicon() {
     window.addEventListener('storage', handleStorage)
 
     return () => {
+      isMounted = false
       window.removeEventListener('branding:updated', handleBrandingUpdate as EventListener)
       window.removeEventListener('storage', handleStorage)
     }
